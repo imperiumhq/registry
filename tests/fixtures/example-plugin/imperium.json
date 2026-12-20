@@ -1,0 +1,10 @@
+{
+  "id": "acme.hello",
+  "name": "Hello",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "engine": ">=1.0.0",
+  "description": "Says hello on server start.",
+  "permissions": ["events", "console.write"],
+  "server": "dist/server.js"
+}
