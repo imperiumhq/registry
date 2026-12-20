@@ -19,14 +19,16 @@ function gitEnv(home: string) {
   return { ...cleanEnv(home), GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_ASKPASS: '/bin/false', SSH_ASKPASS: '/bin/false' }
 }
 
-export function fetchSource(sub: Submission, dir: string, opts: { allowFile?: boolean } = {}) {
+export type FetchOptions = { allowFile?: boolean; mapRepo?: (url: string) => string }
+
+export function fetchSource(sub: Submission, dir: string, opts: FetchOptions = {}) {
   const home = mkdtempSync(join(tmpdir(), 'registry-home-'))
   const env = gitEnv(home)
   const safe = ['-c', 'credential.helper=', '-c', 'core.hooksPath=/dev/null', '-c', 'protocol.allow=never', '-c', 'protocol.https.allow=always', ...(opts.allowFile ? ['-c', 'protocol.file.allow=always'] : [])]
   try {
     mkdirSync(dir, { recursive: true })
     git(['init', '-q', dir], { env })
-    git([...safe, 'remote', 'add', 'origin', sub.repo], { cwd: dir, env })
+    git([...safe, 'remote', 'add', 'origin', opts.mapRepo ? opts.mapRepo(sub.repo) : sub.repo], { cwd: dir, env })
     const shallow = git([...safe, 'fetch', '-q', '--no-tags', '--depth', '1', 'origin', sub.commit], { cwd: dir, env, allowFail: true })
     if (!shallow.ok) git([...safe, 'fetch', '-q', '--no-tags', 'origin'], { cwd: dir, env })
     git([...safe, 'checkout', '-q', '--detach', sub.commit], { cwd: dir, env })
@@ -61,7 +63,7 @@ export function packageRoot(src: string, path?: string) {
   return dir
 }
 
-export async function buildSubmission(sub: Submission, expect: { id: string; version: string }, outDir: string, opts: { allowFile?: boolean; workDir?: string } = {}): Promise<Built> {
+export async function buildSubmission(sub: Submission, expect: { id: string; version: string }, outDir: string, opts: FetchOptions & { workDir?: string } = {}): Promise<Built> {
   const work = opts.workDir ?? mkdtempSync(join(tmpdir(), 'registry-src-'))
   const src = join(work, 'src')
   fetchSource(sub, src, opts)
@@ -75,7 +77,7 @@ export async function buildSubmission(sub: Submission, expect: { id: string; ver
   return { id: expect.id, version: expect.version, file, sha256: r.sha256, manifest: r.manifest, matches: r.sha256 === sub.sha256 }
 }
 
-export async function buildFile(file: string, outDir: string, opts: { allowFile?: boolean } = {}) {
+export async function buildFile(file: string, outDir: string, opts: FetchOptions = {}) {
   const where = submissionPath(file.split(sep).join('/').replace(/^.*?(plugins\/)/, '$1'))
   if (!where) throw new BuildError(`${file} is not at plugins/<id>/<version>.json.`)
   const p = parseSubmission(readFileSync(file, 'utf8'))

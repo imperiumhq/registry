@@ -1,6 +1,6 @@
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { buildSubmission } from './build'
+import { buildSubmission, type FetchOptions } from './build'
 import { code, diffPackages, renderDiff, view, viewFile, type PackageView } from './diff'
 import { parseSig, sha256, verifySig } from './lib/cli'
 import { changes, tree, type Tree } from './lib/git'
@@ -77,7 +77,7 @@ export function renderSubmission(s: Summary, sub: Submission, diff: string, link
   return lines.join('\n')
 }
 
-export async function review(opts: { base: string; head: string; out: string; keysDir: string; downloadUrl: string; cwd?: string; allowFile?: boolean }) {
+export async function review(opts: { base: string; head: string; out: string; keysDir: string; downloadUrl: string; cwd?: string } & FetchOptions) {
   mkdirSync(opts.out, { recursive: true })
   const baseTree: Tree = tree(opts.base, opts.cwd)
   const r = validateChanges(changes(opts.base, opts.head, opts.cwd), baseTree, tree(opts.head, opts.cwd))
@@ -92,7 +92,7 @@ export async function review(opts: { base: string; head: string; out: string; ke
     markdown = v.kind === 'tooling' ? ['## Registry tooling change', '', 'Changes to scripts, workflows, keys or docs need 2 maintainer approvals.', '', ...v.files.map((f) => `- ${code(f)}`)].join('\n') : v.kind === 'revocations' ? '## Revocation list change\n\nThe signed revoked.json is rebuilt and published when this merges. Needs 1 maintainer approval.' : '## No changes'
   } else {
     const v = r.result
-    const built = await buildSubmission(v.submission, { id: v.id, version: v.version }, opts.out, { allowFile: opts.allowFile })
+    const built = await buildSubmission(v.submission, { id: v.id, version: v.version }, opts.out, { allowFile: opts.allowFile, mapRepo: opts.mapRepo })
     const keys = loadKeys(opts.keysDir)
     const prev = v.previous ? await fetchVerified(opts.downloadUrl, v.id, v.previous, keys) : null
     const diff = diffPackages(prev, viewFile(built.file))
