@@ -82,3 +82,10 @@ Security problems in a verified plugin should be reported privately to the maint
 ## Registry tooling
 
 Pull requests that change scripts, workflows, keys, docs or `CLI_COMMIT` need 2 maintainer approvals. To move to a newer CLI, change the SHA in `CLI_COMMIT`, which every workflow reads.
+
+## For maintainers: repo settings this relies on
+
+- Branch protection on `main`: pull requests only, squash merge only, require a code owner review, dismiss stale approvals on new commits, and require the `Build and review` check and the `registry/approvals` status.
+- Environment `signing`: deployments from `main` only, approved by `@imperiumhq/maintainers`, holding `REGISTRY_SIGNING_KEY` and `REGISTRY_KEY_ID`.
+- Repo secret `TEAM_READ_TOKEN`: a fine-grained token with organization Members read access, so the approval count can check who is in `@imperiumhq/maintainers`. Without it the count falls back to organization members and says so in the status.
+- Do not turn on immutable releases: the `registry` release is updated in place on every change.
