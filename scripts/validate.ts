@@ -1,4 +1,5 @@
 import { appendFileSync, writeFileSync } from 'node:fs'
+import { REVOCATIONS_FILE } from './lib/paths'
 import { changes as gitChanges, tree, type Change, type Tree } from './lib/git'
 import { parseRevocationSource } from './lib/revocations'
 import { parseSubmission, submissionPath, validId, validVersion, versionOrder, type Submission } from './lib/submission'
@@ -11,7 +12,7 @@ export type Validated =
 
 export type Outcome = { ok: true; result: Validated } | { ok: false; problems: string[] }
 
-export const REVOCATIONS_FILE = 'revocations/revoked.json'
+export { REVOCATIONS_FILE }
 
 export function versionsIn(base: Tree, id: string) {
   return base

@@ -1,10 +1,10 @@
 import { compareVersions, ID_MAX, ID_RE, parseVersion } from './cli'
 
+export { submissionPath, SUBMISSION_FILE, tagOf } from './paths'
+
 export type Submission = { repo: string; commit: string; path?: string; build?: string; sha256: string; changelog: string }
 
 export type Parsed<T> = { ok: true; value: T } | { ok: false; problems: string[] }
-
-export const SUBMISSION_FILE = /^plugins\/([^/]+)\/([^/]+)\.json$/
 
 const FIELDS = ['$schema', 'repo', 'commit', 'path', 'build', 'sha256', 'changelog']
 const REPO = /^https:\/\/[A-Za-z0-9.-]+(:[0-9]+)?\/[A-Za-z0-9._~/-]+$/
@@ -51,9 +51,3 @@ export function parseSubmission(text: string): Parsed<Submission> {
   return { ok: true, value: { repo: repo!, commit: commit!, ...(path ? { path } : {}), ...(build ? { build: build.trim() } : {}), sha256: sha!, changelog: changelog!.trim() } }
 }
 
-export function submissionPath(file: string): { id: string; version: string } | null {
-  const m = SUBMISSION_FILE.exec(file)
-  return m ? { id: m[1]!, version: m[2]! } : null
-}
-
-export const tagOf = (id: string, version: string) => `${id}-${version}`

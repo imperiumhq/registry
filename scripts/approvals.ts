@@ -1,7 +1,6 @@
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { all, api, ApiError, repoParts, type Api } from './lib/github'
-import { submissionPath } from './lib/submission'
-import { REVOCATIONS_FILE } from './validate'
+import { REVOCATIONS_FILE, submissionPath } from './lib/paths'
 
 export const CONTEXT = 'registry/approvals'
 export const TEAM = 'maintainers'
