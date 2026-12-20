@@ -1,0 +1,21 @@
+name: Review event
+
+# Exists only so a submitted or dismissed review triggers the Approvals workflow through workflow_run.
+on:
+  pull_request_review:
+    types: [submitted, dismissed]
+
+permissions: {}
+
+concurrency:
+  group: review-event-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  noted:
+    name: Review recorded
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - run: echo "Approvals are recounted by the Approvals workflow."

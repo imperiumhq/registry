@@ -1,0 +1,59 @@
+name: Approvals
+
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers] reads API data and a JSON artifact, never runs PR code
+    workflows: [Review, Review event]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: approvals-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
+
+jobs:
+  approvals:
+    name: Count maintainer approvals
+    if: github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'pull_request_review'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+          no-cache: true
+
+      - name: Find the latest review run for this commit
+        id: run
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: bun scripts/approvals.ts find-run
+
+      - name: Download its summary
+        if: steps.run.outputs.run != ''
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: review-summary
+          run-id: ${{ steps.run.outputs.run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/summary
+
+      - name: Set the registry/approvals status
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TEAM_READ_TOKEN: ${{ secrets.TEAM_READ_TOKEN }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          SUMMARY_FILE: ${{ runner.temp }}/summary/summary.json
+        run: bun scripts/approvals.ts status
