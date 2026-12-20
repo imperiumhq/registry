@@ -3,9 +3,9 @@ import { join } from 'node:path'
 import { gate } from './approvals'
 import { domainsOf, permissionsOf } from './diff'
 import { manifestOf, revokedReason, sha256 } from './lib/cli'
-import { git, tree } from './lib/git'
-import { api } from './lib/github'
-import { loadKeys, signingKey } from './lib/keys'
+import { git, tree, type Tree } from './lib/git'
+import { api, type Api } from './lib/github'
+import { loadKeys, signingKey, type PublicKeys } from './lib/keys'
 import { parseRevocationSource } from './lib/revocations'
 import { tagOf } from './lib/submission'
 import { pending, type Pending } from './pending'
@@ -30,29 +30,36 @@ export function notesFor(p: Pending, hash: string) {
   return [p.submission.changelog, '', `Source: ${p.submission.repo} at ${p.submission.commit}${p.submission.path ? ` in ${p.submission.path}` : ''}`, `SHA-256: ${hash}`, `Submission: ${p.file}`].join('\n')
 }
 
-export function addedIn(file: string) {
-  const sha = git(['log', '--diff-filter=A', '--format=%H', '-1', '--', file]).out.trim()
+export function addedIn(file: string, cwd?: string) {
+  const sha = git(['log', '--diff-filter=A', '--format=%H', '-1', '--', file], { cwd }).out.trim()
   if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`Could not find the commit that added ${file}. Is the checkout shallow?`)
   return sha
 }
 
-async function main() {
-  const env = process.env as Record<string, string | undefined>
-  const packages = env.PACKAGES_DIR ?? '.out/packages'
-  const out = env.OUT_DIR ?? '.out/publish'
-  const downloadUrl = env.REGISTRY_DOWNLOAD_URL || DEFAULT_DOWNLOAD_URL
-  const repo = env.GITHUB_REPOSITORY!
-  const branch = env.BRANCH ?? 'main'
-  mkdirSync(out, { recursive: true })
+export type PublishOptions = {
+  head: Tree
+  cwd?: string
+  packages: string
+  out: string
+  downloadUrl: string
+  repo: string
+  branch: string
+  keys: PublicKeys
+  key: CryptoKey
+  keyId: string
+  index: IndexEntry[]
+  call: Api
+  teamToken: string | undefined
+}
 
-  const keys = loadKeys('keys')
-  const { key, keyId } = await signingKey(env, keys)
-  const index = await fetchIndex(downloadUrl, keys)
-  const revSource = readFileSync(REVOCATIONS_FILE, 'utf8')
+export async function publish(o: PublishOptions) {
+  const { packages, out, downloadUrl, repo, branch, keys, key, keyId, index, call } = o
+  mkdirSync(out, { recursive: true })
+  const revSource = o.head.read(REVOCATIONS_FILE)
+  if (revSource === null) throw new Error(`${REVOCATIONS_FILE} is missing.`)
   const rev = parseRevocationSource(revSource)
   if (!rev.ok) throw new Error(rev.problems.join('\n'))
-  const list = pending(tree('HEAD'), index)
-  const call = api(env.GITHUB_TOKEN)
+  const list = pending(o.head, index)
 
   const ready: { p: Pending; file: string; hash: string; manifest: ReturnType<typeof manifestOf> }[] = []
   const problems: string[] = []
@@ -76,7 +83,7 @@ async function main() {
       continue
     }
     const need = needsFor(index, p, manifest)
-    const g = await gate(call, { repo, commit: addedIn(p.file), file: p.file, needs: need.needs, why: need.why, branch, teamToken: env.TEAM_READ_TOKEN })
+    const g = await gate(call, { repo, commit: addedIn(p.file, o.cwd), file: p.file, needs: need.needs, why: need.why, branch, teamToken: o.teamToken })
     console.log(g.message)
     if (!g.ok) {
       problems.push(`${tag}: not enough maintainer approvals. ${g.message}`)
@@ -105,6 +112,28 @@ async function main() {
   writeFileSync(join(out, 'revoked.json'), `${JSON.stringify(await buildRevoked(revSource, key, keyId, keys), null, 2)}\n`)
   writeFileSync(join(out, 'releases.json'), `${JSON.stringify(releases, null, 2)}\n`)
   console.log(`index.json lists ${entries.length} versions; revoked.json has ${rev.value.length} entries`)
+  return { releases, entries }
+}
+
+async function main() {
+  const env = process.env as Record<string, string | undefined>
+  const downloadUrl = env.REGISTRY_DOWNLOAD_URL || DEFAULT_DOWNLOAD_URL
+  const keys = loadKeys('keys')
+  const { key, keyId } = await signingKey(env, keys)
+  await publish({
+    head: tree('HEAD'),
+    packages: env.PACKAGES_DIR ?? '.out/packages',
+    out: env.OUT_DIR ?? '.out/publish',
+    downloadUrl,
+    repo: env.GITHUB_REPOSITORY!,
+    branch: env.BRANCH ?? 'main',
+    keys,
+    key,
+    keyId,
+    index: await fetchIndex(downloadUrl, keys),
+    call: api(env.GITHUB_TOKEN),
+    teamToken: env.TEAM_READ_TOKEN,
+  })
 }
 
 if (import.meta.main) {
