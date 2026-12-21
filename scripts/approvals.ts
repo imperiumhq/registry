@@ -40,7 +40,7 @@ export async function maintainers(call: Api, org: string, teamToken: string | un
   }
 }
 
-export function requiredFor(files: PullFile[], opts: { newPlugin: boolean | null; summaryNeeds: number | null; summaryFor: string | null }): { needs: 1 | 2; why: string } {
+export function requiredFor(files: PullFile[], opts: { newPlugin: boolean | null; summaryNeeds: number | null; summaryFor: string | null; firstParty?: boolean }): { needs: 1 | 2; why: string } {
   const plugins = files.filter((f) => f.filename.startsWith('plugins/'))
   const others = files.filter((f) => !f.filename.startsWith('plugins/'))
   if (!plugins.length) {
@@ -50,6 +50,7 @@ export function requiredFor(files: PullFile[], opts: { newPlugin: boolean | null
   if (others.length || plugins.length !== 1 || plugins[0]!.status !== 'added') return { needs: 2, why: 'not a single new submission file' }
   const where = submissionPath(plugins[0]!.filename)
   if (!where) return { needs: 2, why: 'not a submission path' }
+  if (opts.firstParty) return { needs: 1, why: 'first-party plugin' }
   if (opts.newPlugin !== false) return { needs: 2, why: 'new plugin' }
   if (opts.summaryNeeds !== 1 || opts.summaryFor !== `${where.id}@${where.version}`) return { needs: 2, why: 'adds permissions or domains, or the review build has not passed' }
   return { needs: 1, why: 'new version, nothing new asked for' }
@@ -78,6 +79,16 @@ export async function latestReviewRun(call: Api, repo: string, headSha: string) 
   return runs[0]?.id ?? null
 }
 
+export async function isFirstParty(call: Api, repo: string, headSha: string, files: PullFile[]) {
+  const where = files.length === 1 && files[0]!.status === 'added' ? submissionPath(files[0]!.filename) : null
+  if (!where || !where.id.startsWith('imperium.')) return false
+  const file = await call<{ content?: string; encoding?: string }>(`/repos/${repo}/contents/${files[0]!.filename.split('/').map(encodeURIComponent).join('/')}?ref=${headSha}`, { allow404: true })
+  if (!file?.content || file.encoding !== 'base64') return false
+  const { firstPartyRepo, parseSubmission } = await import('./lib/submission')
+  const parsed = parseSubmission(Buffer.from(file.content, 'base64').toString('utf8'))
+  return parsed.ok && firstPartyRepo(where.id, parsed.value.repo)
+}
+
 async function isNewPlugin(call: Api, repo: string, baseRef: string, files: PullFile[]) {
   const where = files.length === 1 ? submissionPath(files[0]!.filename) : null
   if (!where) return null
@@ -97,7 +108,8 @@ export async function status(env: Record<string, string | undefined>, call: Api 
   }
   const files = await all<PullFile>(call, `/repos/${repo}/pulls/${pr.number}/files`)
   const summary = readSummary(env.SUMMARY_FILE)
-  const need = requiredFor(files, { newPlugin: await isNewPlugin(call, repo, pr.base.ref, files), summaryNeeds: summary.needs, summaryFor: summary.for })
+  const firstParty = await isFirstParty(call, repo, headSha, files)
+  const need = requiredFor(files, { newPlugin: firstParty ? null : await isNewPlugin(call, repo, pr.base.ref, files), summaryNeeds: summary.needs, summaryFor: summary.for, firstParty })
   const team = await maintainers(call, repoParts(repo).owner, env.TEAM_READ_TOKEN)
   const reviews = await all<Review>(call, `/repos/${repo}/pulls/${pr.number}/reviews`)
   const t = tally(reviews, { headSha, author: pr.user.login, maintainers: team.members })
