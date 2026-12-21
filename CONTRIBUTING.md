@@ -53,8 +53,30 @@ If review finds a problem, push a fix to your repo and update `commit` and `sha2
 2. **Maintainer review.** Maintainers read the source at that commit and the permissions.
    - A **new plugin**, a **new permission**, or a **new network domain** needs **2 maintainer approvals**.
    - A version that asks for nothing new needs **1**.
+   - A **first-party** submission (an `imperium.` id from a repo under `https://github.com/imperiumhq/`) needs **1**, new or not. When it asks for new permissions or domains, the review comment lists them in a warning box, with sensitive ones marked, so the one approval is given knowingly.
    - Approvals only count if they are on the latest commit of the pull request. The `registry/approvals` check shows the count.
 3. **Signing.** After merge, a separate workflow rebuilds your commit in a job with no secrets, then a job in the protected `signing` environment checks the hash equals the `sha256` in your file, checks the approvals again, signs it, and publishes the `<id>-<version>` release.
+
+## First-party plugins
+
+Repos under `imperiumhq` do not open their own pull requests. GitHub never lets the author of a pull request approve it, so a pull request opened with a maintainer's token could never get that maintainer's approval. Instead:
+
+1. The plugin's release workflow (from [plugin-template](https://github.com/imperiumhq/plugin-template)) runs on a `v<version>` tag and sends a `repository_dispatch` of type `first-party-submission` to `imperiumhq/registry` with exactly `id`, `version`, `repo`, `commit`, `sha256` and `changelog`.
+2. The `First-party submission` workflow here refuses the payload unless the id starts with `imperium.`, `repo` is exactly `https://github.com/imperiumhq/<name>` (public, not a fork), `commit` is a 40 character SHA that the repo's `v<version>` tag points at, `version` is semver and higher than every version here, `sha256` is 64 hex characters, and `changelog` is at most 1000 characters. The build command is always `bun install --frozen-lockfile && bun run build`.
+3. It writes `plugins/<id>/<version>.json` on the branch `first-party/<id>-<version>` and opens the pull request as `github-actions[bot]`. Sending the same version again resets that branch and updates the same pull request.
+4. Pull requests opened by `GITHUB_TOKEN` start no other workflows, so the same run builds the submission with the review workflow, then posts the `Build and review` check, the review comment and the `registry/approvals` status on the pull request.
+5. A maintainer reviews and approves. The approval starts `Review event`, which recounts `registry/approvals`. One approval is enough, and signing after merge works as for any other submission.
+
+The token for step 1 is a fine-grained personal access token:
+
+- Resource owner: `imperiumhq`
+- Repository access: only `imperiumhq/registry`
+- Permissions: **Contents: Read and write** (GitHub requires this for `repository_dispatch`; Metadata: Read-only is added automatically). Nothing else.
+- Saved as the secret `REGISTRY_DISPATCH_TOKEN` in each first-party plugin repo, or as an organization secret limited to those repos. Give it an expiry and renew it.
+
+Contents write on the registry also lets the token push branches and edit releases, so keep it out of anything but first-party release jobs. It cannot merge into `main` past branch protection, and it cannot sign anything.
+
+Third-party plugins keep the normal path: a pull request from a fork or a contributor, as described above.
 
 ## What reviewers check
 
@@ -89,4 +111,6 @@ Pull requests that change scripts, workflows, keys, docs or `CLI_COMMIT` need 2 
 - Branch protection on `main`: pull requests only, squash merge only, require a code owner review, dismiss stale approvals on new commits, and require the `Build and review` check and the `registry/approvals` status.
 - Environment `signing`: deployments from `main` only, approved by `@imperiumhq/maintainers`, holding `REGISTRY_SIGNING_KEY` and `REGISTRY_KEY_ID`.
 - Repo secret `TEAM_READ_TOKEN`: a fine-grained token with organization Members read access, so the approval count can check who is in `@imperiumhq/maintainers`. Without it the count falls back to organization members and says so in the status.
+- Settings > Actions > General > Workflow permissions: **Allow GitHub Actions to create and approve pull requests** must be on, so `First-party submission` can open pull requests. If it is greyed out, turn it on for the organization first. Approvals from `github-actions[bot]` are not counted by `registry/approvals`, and the code owner review still has to come from `@imperiumhq/maintainers`.
+- The required `Build and review` check must accept the GitHub Actions app (or any source), because for first-party pull requests it is posted through the Checks API by `First-party submission`.
 - Do not turn on immutable releases: the `registry` release is updated in place on every change.
