@@ -14,24 +14,26 @@ afterAll(cleanup)
 
 const DL = 'https://github.com/imperiumhq/registry/releases/download'
 
-async function setup(opts: { reviews: string[]; hash?: string; revoked?: unknown[] }) {
+async function setup(opts: { reviews: string[]; hash?: string; revoked?: unknown[]; id?: string; repo?: string; author?: string }) {
+  const id = opts.id ?? 'acme.hello'
+  const repo = opts.repo ?? 'https://github.com/acme/hello'
   const k = await throwawayKey()
   const kdir = keysDir({ 'imp-test-9': k.spki })
-  const plugin = pluginRepo()
+  const plugin = pluginRepo((d) => writeFileSync(join(d, 'imperium.json'), JSON.stringify({ ...JSON.parse(readFileSync(join(d, 'imperium.json'), 'utf8')), id })))
   const packages = join(temp(), 'packages')
-  const built = await buildSubmission({ repo: plugin.url, commit: plugin.commit, build: 'sh build.sh', sha256: '0'.repeat(64), changelog: 'x' }, { id: 'acme.hello', version: '1.0.0' }, packages, { allowFile: true })
+  const built = await buildSubmission({ repo, commit: plugin.commit, build: 'sh build.sh', sha256: '0'.repeat(64), changelog: 'x' }, { id, version: '1.0.0' }, packages, { allowFile: true, mapRepo: () => plugin.url })
   const dir = join(temp(), 'registry')
   mkdirSync(dir, { recursive: true })
   writeJson(join(dir, 'revocations/revoked.json'), { entries: opts.revoked ?? [] })
   gitIn(dir, 'init', '-q', '-b', 'main')
   commitAll(dir, 'base')
-  writeJson(join(dir, 'plugins/acme.hello/1.0.0.json'), { repo: 'https://github.com/acme/hello', commit: plugin.commit, build: 'sh build.sh', sha256: opts.hash ?? built.sha256, changelog: 'First release.' })
+  writeJson(join(dir, `plugins/${id}/1.0.0.json`), { repo, commit: plugin.commit, build: 'sh build.sh', sha256: opts.hash ?? built.sha256, changelog: 'First release.' })
   const added = commitAll(dir, 'submit')
   const head = gitIn(dir, 'rev-parse', 'HEAD')
-  const pr = { number: 4, html_url: 'x', user: { login: 'dave' }, head: { sha: head, repo: { full_name: 'dave/registry' } }, base: { ref: 'main', sha: head }, merged_at: '2026-12-20T00:00:00Z' }
+  const pr = { number: 4, html_url: 'x', user: { login: opts.author ?? 'dave' }, head: { sha: head, repo: { full_name: 'dave/registry' } }, base: { ref: 'main', sha: head }, merged_at: '2026-12-20T00:00:00Z' }
   const { call, calls } = fakeApi({
     [`GET /repos/imperiumhq/registry/commits/${added}/pulls`]: [pr],
-    'GET /repos/imperiumhq/registry/pulls/4/files': [{ filename: 'plugins/acme.hello/1.0.0.json', status: 'added' }],
+    'GET /repos/imperiumhq/registry/pulls/4/files': [{ filename: `plugins/${id}/1.0.0.json`, status: 'added' }],
     'GET /orgs/imperiumhq/teams/maintainers/members': [{ login: 'alice' }, { login: 'bob' }],
     'GET /repos/imperiumhq/registry/pulls/4/reviews': opts.reviews.map((login) => ({ user: { login }, state: 'APPROVED', commit_id: head, author_association: 'MEMBER' })),
   })
@@ -63,6 +65,18 @@ describe('publish', () => {
     await expect(s.run()).rejects.toThrow(/1 of 2 approvals/)
     expect(existsSync(join(s.out, 'acme.hello-1.0.0.imp.sig'))).toBe(false)
     expect(existsSync(join(s.out, 'index.json'))).toBe(false)
+  })
+
+  test('a new first-party plugin opened by the bot is signed with one maintainer approval', async () => {
+    const s = await setup({ reviews: ['alice'], id: 'imperium.hello', repo: 'https://github.com/imperiumhq/plugin-hello', author: 'github-actions[bot]' })
+    const r = await s.run()
+    expect(r.releases.map((x) => x.tag)).toEqual(['imperium.hello-1.0.0'])
+    expect((await verifyFile(join(s.out, 'imperium.hello-1.0.0.imp'), { 'imp-test-9': s.k.spki })).ok).toBe(true)
+  })
+
+  test('a new first-party plugin with no approval is not signed', async () => {
+    const s = await setup({ reviews: [], id: 'imperium.hello', repo: 'https://github.com/imperiumhq/plugin-hello', author: 'github-actions[bot]' })
+    await expect(s.run()).rejects.toThrow(/0 of 1 approvals/)
   })
 
   test('a rebuilt package that differs from the reviewed hash is not signed', async () => {

@@ -18,6 +18,7 @@ import { REVOCATIONS_FILE } from './validate'
 export type Release = { tag: string; title: string; notes: string; files: string[] }
 
 export function needsFor(index: IndexEntry[], p: Pending, m: ReturnType<typeof manifestOf>): { needs: 1 | 2; why: string } {
+  if (firstPartyRepo(p.id, p.submission.repo)) return { needs: 1, why: 'first-party plugin' }
   const prev = previousEntry(index, p.id, p.version)
   if (!prev) return { needs: 2, why: 'new plugin, or no earlier signed version' }
   const perms = permissionsOf(m).filter((x) => !prev.permissions.includes(x))
