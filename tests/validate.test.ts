@@ -45,6 +45,11 @@ describe('ids and versions', () => {
     expect(validId('acme.hello')).toBe(true)
     expect(validId('hello')).toBe(false)
     expect(validId('imperium.core')).toBe(false)
+    expect(validId('imperium.core', 'https://github.com/acme/core')).toBe(false)
+    expect(validId('imperium.core', 'https://github.com/imperiumhq.evil/core')).toBe(false)
+    expect(validId('imperium.core', 'https://gitlab.com/imperiumhq/core')).toBe(false)
+    expect(validId('imperium.core', 'https://github.com/imperiumhq/plugin-core')).toBe(true)
+    expect(validId('acme.hello', 'https://github.com/imperiumhq/plugin-core')).toBe(true)
     expect(validId('Acme.Hello')).toBe(false)
   })
   test('versions', () => {
@@ -69,6 +74,19 @@ describe('validateChanges', () => {
     const head = memTree({ 'plugins/acme.hello/1.2.0.json': submission() })
     const r = validateChanges([{ status: 'A', path: 'plugins/acme.hello/1.2.0.json' }], base, head)
     expect(r).toMatchObject({ ok: true, result: { kind: 'submission', newPlugin: false, previous: '1.1.0' } })
+  })
+
+  test('a first-party plugin from a repo under imperiumhq', () => {
+    const head = memTree({ 'plugins/imperium.steam/0.1.0.json': submission({ repo: 'https://github.com/imperiumhq/plugin-steam' }) })
+    const r = validateChanges([{ status: 'A', path: 'plugins/imperium.steam/0.1.0.json' }], base, head)
+    expect(r).toMatchObject({ ok: true, result: { kind: 'submission', id: 'imperium.steam', newPlugin: true } })
+  })
+
+  test('a first-party id from any other repo', () => {
+    const head = memTree({ 'plugins/imperium.steam/0.1.0.json': submission({ repo: 'https://github.com/acme/plugin-steam' }) })
+    const r = validateChanges([{ status: 'A', path: 'plugins/imperium.steam/0.1.0.json' }], base, head)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.problems.join('\n')).toMatch(/kept for first-party plugins/)
   })
 
   const fails: [string, { status: string; path: string }[], Record<string, string>, RegExp][] = [
@@ -116,5 +134,7 @@ describe('validateTree', () => {
     expect(validateTree(memTree({ 'plugins/acme.hello/1.0.0.json': submission(), 'revocations/revoked.json': EMPTY_REV }))).toEqual([])
     const problems = validateTree(memTree({ 'plugins/acme.hello/1.0.0.json': submission({ commit: 'x' }), 'plugins/acme.hello/readme.md': 'x' }))
     expect(problems.length).toBe(3)
+    expect(validateTree(memTree({ 'plugins/imperium.steam/1.0.0.json': submission({ repo: 'https://github.com/imperiumhq/plugin-steam' }), 'revocations/revoked.json': EMPTY_REV }))).toEqual([])
+    expect(validateTree(memTree({ 'plugins/imperium.steam/1.0.0.json': submission(), 'revocations/revoked.json': EMPTY_REV }))).toHaveLength(1)
   })
 })
