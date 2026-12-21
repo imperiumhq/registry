@@ -1,0 +1,134 @@
+name: First-party submission
+
+on:
+  repository_dispatch:
+    types: [first-party-submission]
+
+permissions: {}
+
+concurrency:
+  group: first-party-${{ github.event.client_payload.id }}-${{ github.event.client_payload.version }}
+  cancel-in-progress: false
+
+jobs:
+  open:
+    name: Open the submission pull request
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      pr: ${{ steps.open.outputs.pr }}
+      head: ${{ steps.open.outputs.head }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Read the pinned CLI commit
+        id: cli
+        run: |
+          sha="$(tr -d '[:space:]' < CLI_COMMIT)"
+          if ! printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$'; then echo "CLI_COMMIT must hold a full commit SHA" >&2; exit 1; fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: imperiumhq/plugins
+          ref: ${{ steps.cli.outputs.sha }}
+          path: .cli
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+          no-cache: true
+
+      - name: Check the payload and open the pull request
+        id: open
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BASE_SHA: ${{ github.sha }}
+          BASE_BRANCH: main
+        run: bun scripts/first-party.ts open
+
+  review:
+    name: Review build
+    needs: open
+    permissions:
+      contents: read
+    uses: ./.github/workflows/review.yml # zizmor: ignore[self-repository] the same commit as this run, kept for actionlint and the pull_request path
+    with:
+      head: ${{ needs.open.outputs.head }}
+
+  report:
+    name: Report on the pull request
+    needs: [open, review]
+    if: always() && needs.open.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      checks: write
+      contents: read
+      pull-requests: write
+      statuses: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Read the pinned CLI commit
+        id: cli
+        run: |
+          sha="$(tr -d '[:space:]' < CLI_COMMIT)"
+          if ! printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$'; then echo "CLI_COMMIT must hold a full commit SHA" >&2; exit 1; fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: imperiumhq/plugins
+          ref: ${{ steps.cli.outputs.sha }}
+          path: .cli
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+          no-cache: true
+
+      - name: Download the review summary
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: review-summary
+          path: ${{ runner.temp }}/summary
+
+      - name: Post the Build and review check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ needs.open.outputs.head }}
+          REVIEW_RESULT: ${{ needs.review.result }}
+          SUMMARY_FILE: ${{ runner.temp }}/summary/summary.md
+        run: bun scripts/first-party.ts check
+
+      - name: Post or update the review comment
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ needs.open.outputs.head }}
+          HEAD_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SUMMARY_FILE: ${{ runner.temp }}/summary/summary.md
+        run: bun scripts/comment.ts
+
+      - name: Set the registry/approvals status
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TEAM_READ_TOKEN: ${{ secrets.TEAM_READ_TOKEN }}
+          HEAD_SHA: ${{ needs.open.outputs.head }}
+          HEAD_REPO: ${{ github.repository }}
+          SUMMARY_FILE: ${{ runner.temp }}/summary/summary.json
+        run: bun scripts/approvals.ts status
