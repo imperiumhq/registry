@@ -9,6 +9,8 @@ import { signImp, SignError } from '../scripts/sign'
 import { verifyFile } from '../.cli/cli/imperium-plugin'
 import { cleanup, keysDir, pluginRepo, temp, throwawayKey } from './helpers'
 
+const FIRST_PARTY = 'https://github.com/imperiumhq/plugin-hello'
+
 afterAll(cleanup)
 
 async function built() {
@@ -64,6 +66,45 @@ describe('signImp', () => {
     writeFileSync(`${copy}.sig`, JSON.stringify({ ...sig, sha256: 'd'.repeat(64) }))
     const v = await verifyFile(copy, { 'imp-test-9': k.spki })
     expect(v.ok).toBe(false)
+  })
+})
+
+async function firstParty() {
+  const repo = pluginRepo((d) => writeFileSync(join(d, 'imperium.json'), JSON.stringify({ ...JSON.parse(readFileSync(join(d, 'imperium.json'), 'utf8')), id: 'imperium.hello' })))
+  return buildSubmission({ repo: FIRST_PARTY, commit: repo.commit, build: 'sh build.sh', sha256: '0'.repeat(64), changelog: 'x' }, { id: 'imperium.hello', version: '1.0.0' }, temp(), { allowFile: true, mapRepo: () => repo.url })
+}
+
+describe('first-party signing', () => {
+  test('an imperium. id from imperiumhq is signed with the repo as source and verifies', async () => {
+    const k = await throwawayKey()
+    const keys = loadKeys(keysDir({ 'imp-test-9': k.spki }))
+    const b = await firstParty()
+    const sig = await signImp(b.file, { id: 'imperium.hello', version: '1.0.0', sha256: b.sha256, repo: FIRST_PARTY }, k.key, 'imp-test-9', keys)
+    expect(sig.source).toBe(FIRST_PARTY)
+    expect(parseSig(readFileSync(`${b.file}.sig`, 'utf8'))?.source).toBe(FIRST_PARTY)
+    expect((await verifyFile(b.file, { 'imp-test-9': k.spki })).ok).toBe(true)
+  })
+
+  test('an imperium. id from another repo is not signed', async () => {
+    const k = await throwawayKey()
+    const keys = loadKeys(keysDir({ 'imp-test-9': k.spki }))
+    const b = await firstParty()
+    await expect(signImp(b.file, { id: 'imperium.hello', version: '1.0.0', sha256: b.sha256, repo: 'https://github.com/acme/plugin-hello' }, k.key, 'imp-test-9', keys)).rejects.toThrow(/not under https:\/\/github.com\/imperiumhq\//)
+    await expect(signImp(b.file, { id: 'imperium.hello', version: '1.0.0', sha256: b.sha256 }, k.key, 'imp-test-9', keys)).rejects.toThrow(SignError)
+  })
+
+  test('a third-party package from imperiumhq gets no source field', async () => {
+    const k = await throwawayKey()
+    const keys = loadKeys(keysDir({ 'imp-test-9': k.spki }))
+    const b = await built()
+    const sig = await signImp(b.file, { id: 'acme.hello', version: '1.0.0', sha256: b.sha256, repo: FIRST_PARTY }, k.key, 'imp-test-9', keys)
+    expect('source' in sig).toBe(false)
+    expect(Object.keys(JSON.parse(readFileSync(`${b.file}.sig`, 'utf8'))).sort()).toEqual(['id', 'keyId', 'sha256', 'sig', 'signedAt', 'version'])
+  })
+
+  test('the build refuses an imperium. manifest from another repo', async () => {
+    const repo = pluginRepo((d) => writeFileSync(join(d, 'imperium.json'), JSON.stringify({ ...JSON.parse(readFileSync(join(d, 'imperium.json'), 'utf8')), id: 'imperium.hello' })))
+    await expect(buildSubmission({ repo: 'https://github.com/acme/plugin-hello', commit: repo.commit, build: 'sh build.sh', sha256: '0'.repeat(64), changelog: 'x' }, { id: 'imperium.hello', version: '1.0.0' }, temp(), { allowFile: true, mapRepo: () => repo.url })).rejects.toThrow(/imperium\./)
   })
 })
 
