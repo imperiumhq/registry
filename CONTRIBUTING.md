@@ -40,6 +40,7 @@ Add `plugins/<id>/<version>.json`. The folder name must be the `id` from `imperi
 Rules CI enforces:
 
 - the id and version in the path match `imperium.json` in the built package
+- ids starting with `imperium.` are kept for first-party plugins; the `repo` must be under `https://github.com/imperiumhq/`, and the signature then carries that repo as its `source`
 - the version is higher than every version already here (no downgrades, no `+build` metadata)
 - merged submission files never change and are never removed; to fix a mistake, submit a new version, or revoke one
 - the pull request touches only that one file
