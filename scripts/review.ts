@@ -10,6 +10,8 @@ import { validateChanges, type Validated } from './validate'
 
 export const DEFAULT_DOWNLOAD_URL = 'https://github.com/imperiumhq/registry/releases/download'
 
+export const SENSITIVE = ['files.write', 'console.write', 'players.manage', 'servers.power', 'servers.reinstall', 'servers.startup.admin', 'users.read', 'nodes.read', 'network', 'routes', 'routes.public', 'templates']
+
 export type Summary = {
   kind: Validated['kind'] | 'invalid'
   needsApprovals: 1 | 2
@@ -58,9 +60,25 @@ const quote = (s: string) =>
     .map((l) => `> ${l}`)
     .join('\n')
 
+function firstPartyHeader(s: Summary) {
+  const perms = s.addedPermissions ?? []
+  const domains = s.addedDomains ?? []
+  const lines = [s.newPlugin ? '**New first-party plugin.** Needs 1 maintainer approval.' : '**First-party update.** Needs 1 maintainer approval.', '']
+  if (!s.newPlugin && s.previous && !s.previousVerified) lines.push('> [!WARNING]', `> The verified ${code(s.previous)} package could not be checked, so every permission and domain below is treated as new. Read them all before approving.`, '')
+  if (!perms.length && !domains.length) return lines
+  const sensitive = perms.filter((p) => SENSITIVE.includes(p))
+  lines.push('> [!CAUTION]', `> **${s.newPlugin ? 'Asks for' : 'Adds'} ${perms.length ? `${perms.length} permission${perms.length === 1 ? '' : 's'}` : 'no permissions'}${domains.length ? ` and ${domains.length} network domain${domains.length === 1 ? '' : 's'}` : ''}.** Only one approval is needed, so check each one before approving.`)
+  if (perms.length) lines.push('>', `> Permissions: ${perms.map(code).join(', ')}`)
+  if (sensitive.length) lines.push('>', `> **Sensitive:** ${sensitive.map(code).join(', ')}`)
+  if (domains.length) lines.push('>', `> Network domains: ${domains.map(code).join(', ')}`)
+  lines.push('')
+  return lines
+}
+
 export function renderSubmission(s: Summary, sub: Submission, diff: string, link: string | null) {
   const lines = [`## ${code(s.id!)} ${code(s.version!)}`, '']
-  lines.push(s.newPlugin ? '**New plugin.** Needs 2 maintainer approvals.' : s.needsApprovals === 2 ? '**Adds permissions or network domains, or the previous package could not be checked.** Needs 2 maintainer approvals.' : 'Nothing new asked for. Needs 1 maintainer approval.', '')
+  if (s.firstParty) lines.push(...firstPartyHeader(s))
+  else lines.push(s.newPlugin ? '**New plugin.** Needs 2 maintainer approvals.' : s.needsApprovals === 2 ? '**Adds permissions or network domains, or the previous package could not be checked.** Needs 2 maintainer approvals.' : 'Nothing new asked for. Needs 1 maintainer approval.', '')
   lines.push('| | |', '|---|---|')
   lines.push(`| Source | ${code(sub.repo)} at ${code(sub.commit)}${sub.path ? ` in ${code(sub.path)}` : ''} |`)
   if (s.firstParty) lines.push(`| First party | ${code(s.id!)} is an imperium. id and the repo is under ${code(FIRST_PARTY_SOURCE)}. The signature will carry the repo as its source. |`)
@@ -99,7 +117,8 @@ export async function review(opts: { base: string; head: string; out: string; ke
     const prev = v.previous ? await fetchVerified(opts.downloadUrl, v.id, v.previous, keys) : null
     const diff = diffPackages(prev, viewFile(built.file))
     const previousVerified = !!prev
-    const needs: 1 | 2 = v.newPlugin || !previousVerified || diff.addedPermissions.length || diff.addedDomains.length ? 2 : 1
+    const firstParty = firstPartyRepo(v.id, v.submission.repo)
+    const needs: 1 | 2 = firstParty ? 1 : v.newPlugin || !previousVerified || diff.addedPermissions.length || diff.addedDomains.length ? 2 : 1
     summary = {
       kind: 'submission',
       needsApprovals: needs,
@@ -109,7 +128,7 @@ export async function review(opts: { base: string; head: string; out: string; ke
       expected: v.submission.sha256,
       matches: built.matches,
       newPlugin: v.newPlugin,
-      firstParty: firstPartyRepo(v.id, v.submission.repo),
+      firstParty,
       previous: v.previous,
       previousVerified,
       permissions: diff.permissions,
