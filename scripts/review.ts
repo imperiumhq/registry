@@ -5,7 +5,7 @@ import { code, diffPackages, renderDiff, view, viewFile, type PackageView } from
 import { parseSig, sha256, verifySig } from './lib/cli'
 import { changes, tree, type Tree } from './lib/git'
 import { loadKeys, type PublicKeys } from './lib/keys'
-import { parseSubmission, tagOf, type Submission } from './lib/submission'
+import { FIRST_PARTY_SOURCE, firstPartyRepo, parseSubmission, tagOf, type Submission } from './lib/submission'
 import { validateChanges, type Validated } from './validate'
 
 export const DEFAULT_DOWNLOAD_URL = 'https://github.com/imperiumhq/registry/releases/download'
@@ -19,6 +19,7 @@ export type Summary = {
   expected?: string
   matches?: boolean
   newPlugin?: boolean
+  firstParty?: boolean
   previous?: string | null
   previousVerified?: boolean
   permissions?: string[]
@@ -62,6 +63,7 @@ export function renderSubmission(s: Summary, sub: Submission, diff: string, link
   lines.push(s.newPlugin ? '**New plugin.** Needs 2 maintainer approvals.' : s.needsApprovals === 2 ? '**Adds permissions or network domains, or the previous package could not be checked.** Needs 2 maintainer approvals.' : 'Nothing new asked for. Needs 1 maintainer approval.', '')
   lines.push('| | |', '|---|---|')
   lines.push(`| Source | ${code(sub.repo)} at ${code(sub.commit)}${sub.path ? ` in ${code(sub.path)}` : ''} |`)
+  if (s.firstParty) lines.push(`| First party | ${code(s.id!)} is an imperium. id and the repo is under ${code(FIRST_PARTY_SOURCE)}. The signature will carry the repo as its source. |`)
   lines.push(`| Build | ${sub.build ? code(sub.build) : 'none'} |`)
   lines.push(`| Package SHA-256 | ${code(s.sha256!)} |`)
   lines.push(`| Submission sha256 | ${code(s.expected!)} ${s.matches ? '(matches)' : '(**does not match**)'} |`)
@@ -107,6 +109,7 @@ export async function review(opts: { base: string; head: string; out: string; ke
       expected: v.submission.sha256,
       matches: built.matches,
       newPlugin: v.newPlugin,
+      firstParty: firstPartyRepo(v.id, v.submission.repo),
       previous: v.previous,
       previousVerified,
       permissions: diff.permissions,
