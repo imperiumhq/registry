@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { pack, type Manifest } from './lib/cli'
 import { git } from './lib/git'
-import { parseSubmission, submissionPath, type Submission } from './lib/submission'
+import { firstPartyRepo, parseSubmission, submissionPath, type Submission } from './lib/submission'
 
 export type Built = { id: string; version: string; file: string; sha256: string; manifest: Manifest; matches: boolean }
 
@@ -71,7 +71,7 @@ export async function buildSubmission(sub: Submission, expect: { id: string; ver
   const dir = packageRoot(src, sub.path)
   mkdirSync(outDir, { recursive: true })
   const file = join(outDir, `${expect.id}-${expect.version}.imp`)
-  const r = await pack(dir, { out: file, reproducible: true })
+  const r = await pack(dir, { out: file, reproducible: true, firstParty: firstPartyRepo(expect.id, sub.repo) })
   if (r.manifest.id !== expect.id) throw new BuildError(`imperium.json says id ${r.manifest.id}, but the submission is for ${expect.id}.`)
   if (r.manifest.version !== expect.version) throw new BuildError(`imperium.json says version ${r.manifest.version}, but the submission is for ${expect.version}.`)
   return { id: expect.id, version: expect.version, file, sha256: r.sha256, manifest: r.manifest, matches: r.sha256 === sub.sha256 }
