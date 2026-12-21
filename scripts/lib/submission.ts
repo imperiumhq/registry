@@ -1,4 +1,4 @@
-import { compareVersions, ID_MAX, ID_RE, parseVersion } from './cli'
+import { compareVersions, FIRST_PARTY_SOURCE, firstPartySource, ID_MAX, ID_RE, isReservedId, parseVersion } from './cli'
 
 export { submissionPath, SUBMISSION_FILE, tagOf } from './paths'
 
@@ -11,8 +11,20 @@ const REPO = /^https:\/\/[A-Za-z0-9.-]+(:[0-9]+)?\/[A-Za-z0-9._~/-]+$/
 const PATH = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/
 
-export function validId(id: string) {
-  return ID_RE.test(id) && id.length <= ID_MAX && !id.startsWith('imperium.')
+export { FIRST_PARTY_SOURCE, isReservedId }
+
+export function firstPartyRepo(id: string, repo: string | undefined) {
+  return isReservedId(id) && firstPartySource(repo)
+}
+
+export function validId(id: string, repo?: string) {
+  return ID_RE.test(id) && id.length <= ID_MAX && (!isReservedId(id) || firstPartySource(repo))
+}
+
+export function idProblem(id: string, repo?: string) {
+  if (validId(id, repo)) return null
+  if (ID_RE.test(id) && id.length <= ID_MAX && isReservedId(id)) return `${id} uses the imperium. namespace, which is kept for first-party plugins. repo must be a repo under ${FIRST_PARTY_SOURCE}, like ${FIRST_PARTY_SOURCE}plugin-steam.`
+  return `${id} is not a plugin id. Use reverse-domain style like acme.player-notes, at most ${ID_MAX} characters, not starting with imperium.`
 }
 
 export function validVersion(version: string) {

@@ -2,7 +2,7 @@ import { appendFileSync, writeFileSync } from 'node:fs'
 import { REVOCATIONS_FILE } from './lib/paths'
 import { changes as gitChanges, tree, type Change, type Tree } from './lib/git'
 import { parseRevocationSource } from './lib/revocations'
-import { parseSubmission, submissionPath, validId, validVersion, versionOrder, type Submission } from './lib/submission'
+import { idProblem, parseSubmission, submissionPath, validId, validVersion, versionOrder, type Submission } from './lib/submission'
 
 export type Validated =
   | { kind: 'submission'; file: string; id: string; version: string; submission: Submission; previous: string | null; newPlugin: boolean }
@@ -28,15 +28,16 @@ export function validateSubmissionFile(file: string, text: string | null, base: 
   if (!where) return { ok: false, problems: [`${file} is not at plugins/<id>/<version>.json.`] }
   const { id, version } = where
   const problems: string[] = []
-  if (!validId(id)) problems.push(`${id} is not a plugin id. Use reverse-domain style like acme.player-notes, at most 48 characters, not starting with imperium.`)
-  if (!validVersion(version)) problems.push(`${version} is not a version. Use semver like 1.2.0, without +build metadata.`)
-  if (text === null) problems.push(`${file} could not be read.`)
   let submission: Submission | null = null
   if (text !== null) {
     const p = parseSubmission(text)
     if (p.ok) submission = p.value
     else problems.push(...p.problems.map((m) => `${file}: ${m}`))
   }
+  const bad = idProblem(id, submission?.repo)
+  if (bad) problems.unshift(bad)
+  if (!validVersion(version)) problems.push(`${version} is not a version. Use semver like 1.2.0, without +build metadata.`)
+  if (text === null) problems.push(`${file} could not be read.`)
   if (problems.length) return { ok: false, problems }
   const existing = versionsIn(base, id)
   if (existing.includes(version)) return { ok: false, problems: [`${id} ${version} is already in the registry. Versions never change once merged; submit a new version.`] }
@@ -82,9 +83,9 @@ export function validateTree(head: Tree): string[] {
         problems.push(`${file} is not at plugins/<id>/<version>.json.`)
         continue
       }
-      if (!validId(where.id) || !validVersion(where.version)) problems.push(`${file} does not have a valid id and version in its path.`)
       const text = head.read(file)
       const p = text === null ? null : parseSubmission(text)
+      if (!validId(where.id, p?.ok ? p.value.repo : undefined) || !validVersion(where.version)) problems.push(`${file} does not have a valid id and version in its path.`)
       if (!p || !p.ok) problems.push(...(p && !p.ok ? p.problems.map((m) => `${file}: ${m}`) : [`${file} could not be read.`]))
     }
   }

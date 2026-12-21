@@ -3,11 +3,17 @@ name: Review
 on:
   pull_request:
     branches: [main]
+  workflow_call:
+    inputs:
+      head:
+        description: Submission commit to review, whose first parent is the base
+        required: true
+        type: string
 
 permissions: {}
 
 concurrency:
-  group: review-${{ github.event.pull_request.number }}
+  group: review-${{ github.event.pull_request.number || inputs.head }}
   cancel-in-progress: true
 
 jobs:
@@ -20,6 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.head }}
           fetch-depth: 2
           persist-credentials: false
 

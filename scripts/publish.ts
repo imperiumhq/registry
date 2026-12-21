@@ -7,7 +7,7 @@ import { git, tree, type Tree } from './lib/git'
 import { api, type Api } from './lib/github'
 import { loadKeys, signingKey, type PublicKeys } from './lib/keys'
 import { parseRevocationSource } from './lib/revocations'
-import { tagOf } from './lib/submission'
+import { firstPartyRepo, tagOf } from './lib/submission'
 import { pending, type Pending } from './pending'
 import { entryFor, fetchIndex, mergeIndex, previousEntry, sealIndex, type IndexEntry } from './registry-index'
 import { buildRevoked } from './revoked'
@@ -18,6 +18,7 @@ import { REVOCATIONS_FILE } from './validate'
 export type Release = { tag: string; title: string; notes: string; files: string[] }
 
 export function needsFor(index: IndexEntry[], p: Pending, m: ReturnType<typeof manifestOf>): { needs: 1 | 2; why: string } {
+  if (firstPartyRepo(p.id, p.submission.repo)) return { needs: 1, why: 'first-party plugin' }
   const prev = previousEntry(index, p.id, p.version)
   if (!prev) return { needs: 2, why: 'new plugin, or no earlier signed version' }
   const perms = permissionsOf(m).filter((x) => !prev.permissions.includes(x))
@@ -76,7 +77,7 @@ export async function publish(o: PublishOptions) {
       problems.push(`${tag}: rebuilt SHA-256 ${hash} does not match the reviewed ${p.submission.sha256}.`)
       continue
     }
-    const manifest = manifestOf(bytes)
+    const manifest = manifestOf(bytes, { firstParty: firstPartyRepo(p.id, p.submission.repo) })
     const revoked = revokedReason(rev.value, { id: p.id, version: p.version, sha256: hash, keyId })
     if (revoked) {
       console.log(`${tag}: skipped, it is on the revocation list (${revoked}).`)
@@ -99,7 +100,7 @@ export async function publish(o: PublishOptions) {
     const tag = tagOf(r.p.id, r.p.version)
     const dest = join(out, `${tag}.imp`)
     copyFileSync(r.file, dest)
-    const sig = await signImp(dest, { id: r.p.id, version: r.p.version, sha256: r.p.submission.sha256 }, key, keyId, keys)
+    const sig = await signImp(dest, { id: r.p.id, version: r.p.version, sha256: r.p.submission.sha256, repo: r.p.submission.repo }, key, keyId, keys)
     const notes = join(out, `${tag}.notes.md`)
     writeFileSync(notes, `${notesFor(r.p, r.hash)}\n`)
     releases.push({ tag, title: `${r.manifest.name} ${r.p.version} (${r.p.id})`, notes, files: [dest, `${dest}.sig`] })

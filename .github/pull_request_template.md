@@ -18,4 +18,4 @@
 - [ ] Nothing is downloaded and run at runtime, no hidden telemetry
 - [ ] The build command only builds
 - [ ] Changelog matches what the code does
-- [ ] New plugin, new permission or new domain: a second maintainer has approved
+- [ ] New plugin, new permission or new domain: a second maintainer has approved (first-party: one approval, after reading every permission in the warning box)

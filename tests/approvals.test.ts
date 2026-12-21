@@ -40,6 +40,11 @@ describe('requiredFor', () => {
   test('a summary for another version is ignored', () => expect(requiredFor([add('plugins/acme.a/1.1.0.json')], { newPlugin: false, summaryNeeds: 1, summaryFor: 'acme.a@9.9.9' }).needs).toBe(2))
   test('no summary yet needs two', () => expect(requiredFor([add('plugins/acme.a/1.1.0.json')], { newPlugin: false, summaryNeeds: null, summaryFor: null }).needs).toBe(2))
   test('a submission mixed with other files needs two', () => expect(requiredFor([add('plugins/acme.a/1.1.0.json'), { filename: 'scripts/x.ts', status: 'modified' }], { newPlugin: false, summaryNeeds: 1, summaryFor: 'acme.a@1.1.0' }).needs).toBe(2))
+  test('a first-party submission needs one, new or not', () => {
+    expect(requiredFor([add('plugins/imperium.steam/1.0.0.json')], { newPlugin: null, summaryNeeds: null, summaryFor: null, firstParty: true })).toEqual({ needs: 1, why: 'first-party plugin' })
+    expect(requiredFor([add('plugins/imperium.steam/1.1.0.json')], { newPlugin: false, summaryNeeds: 2, summaryFor: 'imperium.steam@1.1.0', firstParty: true }).needs).toBe(1)
+  })
+  test('first party does not lower a mixed pull request', () => expect(requiredFor([add('plugins/imperium.steam/1.1.0.json'), { filename: 'scripts/x.ts', status: 'modified' }], { newPlugin: false, summaryNeeds: 1, summaryFor: null, firstParty: true }).needs).toBe(2))
   test('revocations need one, tooling needs two', () => {
     expect(requiredFor([{ filename: 'revocations/revoked.json', status: 'modified' }], { newPlugin: null, summaryNeeds: null, summaryFor: null }).needs).toBe(1)
     expect(requiredFor([{ filename: '.github/workflows/sign.yml', status: 'modified' }], { newPlugin: null, summaryNeeds: null, summaryFor: null }).needs).toBe(2)
@@ -102,6 +107,29 @@ describe('status', () => {
     const two = fakeApi({ ...routes, 'GET /repos/imperiumhq/registry/pulls/7/reviews': [rv('alice', 'APPROVED'), rv('bob', 'APPROVED')] })
     expect(await status(env, two.call)).toMatchObject({ ok: true })
     expect(two.calls.find((c) => c.method === 'POST')!.body).toMatchObject({ state: 'success' })
+  })
+
+  test('a first-party pull request opened by the bot passes with one maintainer approval and no review run', async () => {
+    const file = (repo: string) => ({ encoding: 'base64', content: Buffer.from(JSON.stringify({ repo, commit: OLD, build: 'bun install --frozen-lockfile && bun run build', sha256: 'b'.repeat(64), changelog: 'x' })).toString('base64') })
+    const bot = { ...pr, user: { login: 'github-actions[bot]' }, head: { sha: HEAD, repo: { full_name: 'imperiumhq/registry' } } }
+    const routes = {
+      'GET /repos/imperiumhq/registry/pulls?state=open': [bot],
+      'GET /repos/imperiumhq/registry/pulls/7/files': [{ filename: 'plugins/imperium.steam/1.0.0.json', status: 'added' }],
+      [`GET /repos/imperiumhq/registry/contents/plugins/imperium.steam/1.0.0.json?ref=${HEAD}`]: file('https://github.com/imperiumhq/plugin-steam'),
+      'GET /orgs/imperiumhq/teams/maintainers/members': [{ login: 'owner' }],
+      'GET /repos/imperiumhq/registry/pulls/7/reviews': [rv('owner', 'APPROVED')],
+    }
+    const env = { GITHUB_REPOSITORY: 'imperiumhq/registry', HEAD_SHA: HEAD, HEAD_REPO: 'imperiumhq/registry', TEAM_READ_TOKEN: 't' }
+    const one = fakeApi(routes)
+    expect(await status(env, one.call)).toMatchObject({ ok: true, needs: 1, approvals: ['owner'] })
+    expect((one.calls.find((c) => c.method === 'POST')!.body as { description: string }).description).toContain('1 of 1 maintainer approvals (first-party plugin)')
+    expect(one.calls.some((c) => c.path.includes('/contents/plugins/imperium.steam?'))).toBe(false)
+
+    const none = fakeApi({ ...routes, 'GET /repos/imperiumhq/registry/pulls/7/reviews': [] })
+    expect(await status(env, none.call)).toMatchObject({ ok: false, needs: 1 })
+
+    const outside = fakeApi({ ...routes, [`GET /repos/imperiumhq/registry/contents/plugins/imperium.steam/1.0.0.json?ref=${HEAD}`]: file('https://github.com/acme/plugin-steam'), 'GET /repos/imperiumhq/registry/contents/plugins/imperium.steam?ref=main': 404 })
+    expect(await status(env, outside.call)).toMatchObject({ ok: false, needs: 2 })
   })
 
   test('ignores a pull request from another repo with the same head', async () => {

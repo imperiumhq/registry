@@ -119,3 +119,70 @@ describe('review', () => {
     expect(compareLink('https://example.net/acme/hello', 'a', 'b')).toBeNull()
   })
 })
+
+describe('first-party review', () => {
+  const FIRST = 'https://github.com/imperiumhq/plugin-hello'
+  const manifest = (d: string, over: Record<string, unknown>) => writeFileSync(join(d, 'imperium.json'), JSON.stringify({ ...JSON.parse(readFileSync(join(d, 'imperium.json'), 'utf8')), id: 'imperium.hello', ...over }))
+
+  test('a new first-party plugin needs one approval and lists what it asks for', async () => {
+    const plugin = pluginRepo((d) => manifest(d, {}))
+    const dir = registry()
+    writeJson(join(dir, 'plugins/imperium.hello/1.0.0.json'), { repo: FIRST, commit: plugin.commit, build: 'sh build.sh', sha256: '0'.repeat(64), changelog: 'First.' })
+    commitAll(dir, 'submit')
+    const r = await review({ base: 'HEAD^1', head: 'HEAD', out: join(temp(), 'out'), keysDir: KEYS, downloadUrl: 'http://127.0.0.1:9', cwd: dir, allowFile: true, mapRepo: () => plugin.url })
+    expect(r.summary).toMatchObject({ kind: 'submission', firstParty: true, newPlugin: true, needsApprovals: 1 })
+    expect(r.markdown).toContain('**New first-party plugin.** Needs 1 maintainer approval.')
+    expect(r.markdown).toContain('> [!CAUTION]')
+    expect(r.markdown).toContain('**Sensitive:** `console.write`')
+  })
+
+  test('a third-party id from an imperiumhq repo is not first party', async () => {
+    const plugin = pluginRepo()
+    const dir = registry()
+    writeJson(join(dir, 'plugins/acme.hello/1.0.0.json'), { repo: FIRST, commit: plugin.commit, build: 'sh build.sh', sha256: '0'.repeat(64), changelog: 'First.' })
+    commitAll(dir, 'submit')
+    const r = await review({ base: 'HEAD^1', head: 'HEAD', out: join(temp(), 'out'), keysDir: KEYS, downloadUrl: 'http://127.0.0.1:9', cwd: dir, allowFile: true, mapRepo: () => plugin.url })
+    expect(r.summary).toMatchObject({ firstParty: false, needsApprovals: 2 })
+  })
+
+  test('a first-party update that adds permissions still needs one approval and calls them out', async () => {
+    const k = await throwawayKey()
+    const keys = keysDir({ 'imp-test-9': k.spki })
+    const plugin = pluginRepo((d) => manifest(d, {}))
+    const v1 = await buildSubmission({ repo: FIRST, commit: plugin.commit, build: 'sh build.sh', sha256: '0'.repeat(64), changelog: 'x' }, { id: 'imperium.hello', version: '1.0.0' }, temp(), { allowFile: true, mapRepo: () => plugin.url })
+    await signImp(v1.file, { id: 'imperium.hello', version: '1.0.0', sha256: v1.sha256, repo: FIRST }, k.key, 'imp-test-9', loadKeys(keys))
+    const server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const path = new URL(req.url).pathname
+        if (path === '/imperium.hello-1.0.0/imperium.hello-1.0.0.imp') return new Response(Bun.file(v1.file))
+        if (path === '/imperium.hello-1.0.0/imperium.hello-1.0.0.imp.sig') return new Response(Bun.file(`${v1.file}.sig`))
+        return new Response('no', { status: 404 })
+      },
+    })
+    try {
+      const run = async (over: Record<string, unknown>) => {
+        manifest(plugin.dir, { version: '1.1.0', ...over })
+        const commit = commitAll(plugin.dir, 'v2')
+        const dir = registry()
+        writeJson(join(dir, 'plugins/imperium.hello/1.0.0.json'), { repo: FIRST, commit: plugin.commit, build: 'sh build.sh', sha256: v1.sha256, changelog: 'x' })
+        commitAll(dir, 'v1')
+        writeJson(join(dir, 'plugins/imperium.hello/1.1.0.json'), { repo: FIRST, commit, build: 'sh build.sh', sha256: '0'.repeat(64), changelog: 'y' })
+        commitAll(dir, 'v2')
+        return review({ base: 'HEAD^1', head: 'HEAD', out: join(temp(), 'out'), keysDir: keys, downloadUrl: `http://127.0.0.1:${server.port}`, cwd: dir, allowFile: true, mapRepo: () => plugin.url })
+      }
+      const quiet = await run({})
+      expect(quiet.summary).toMatchObject({ firstParty: true, previousVerified: true, needsApprovals: 1, addedPermissions: [] })
+      expect(quiet.markdown).toContain('**First-party update.** Needs 1 maintainer approval.')
+      expect(quiet.markdown).not.toContain('[!CAUTION]')
+      const louder = await run({ permissions: ['events', 'console.write', 'network', 'storage'], network: ['api.steampowered.com'] })
+      expect(louder.summary).toMatchObject({ firstParty: true, needsApprovals: 1, addedPermissions: ['network', 'storage'], addedDomains: ['api.steampowered.com'] })
+      expect(louder.markdown).toContain('**Adds 2 permissions and 1 network domain.**')
+      expect(louder.markdown).toContain('**Sensitive:** `network`')
+      expect(louder.markdown).toContain('Network domains: `api.steampowered.com`')
+    } finally {
+      server.stop(true)
+    }
+  })
+})
+

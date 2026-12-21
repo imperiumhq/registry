@@ -18,7 +18,7 @@ export const permissionsOf = (m: Manifest) => (m.kind === 'plugin' ? [...m.permi
 export const domainsOf = (m: Manifest) => (m.kind === 'plugin' ? [...m.network].sort() : [])
 
 export function view(bytes: Uint8Array): PackageView {
-  return { manifest: manifestOf(bytes), files: readZip(bytes) }
+  return { manifest: manifestOf(bytes, { firstParty: true }), files: readZip(bytes) }
 }
 
 export const viewFile = (file: string) => view(new Uint8Array(readFileSync(file)))

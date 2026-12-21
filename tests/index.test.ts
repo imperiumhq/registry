@@ -69,6 +69,13 @@ describe('index', () => {
     expect(needsFor([], p, m([], [])).needs).toBe(2)
     expect(notesFor(p, 'f'.repeat(64))).toContain(`SHA-256: ${'f'.repeat(64)}`)
   })
+
+  test('first-party versions need one approval on main, even when new or asking for more', () => {
+    const fp = { file: 'plugins/imperium.hello/1.0.0.json', id: 'imperium.hello', version: '1.0.0', submission: JSON.parse(submission({ repo: 'https://github.com/imperiumhq/plugin-hello' })) }
+    const m = { id: 'imperium.hello', name: 'Hello', version: '1.0.0', engine: '>=1', kind: 'plugin', permissions: ['files.write'], network: ['x.example'], settings: [] } as unknown as ReturnType<typeof manifestOf>
+    expect(needsFor([], fp, m)).toEqual({ needs: 1, why: 'first-party plugin' })
+    expect(needsFor([], { ...fp, submission: JSON.parse(submission({ repo: 'https://github.com/acme/plugin-hello' })) }, m).needs).toBe(2)
+  })
 })
 
 describe('pending', () => {
